@@ -16,6 +16,7 @@ import {
   ReferenceLine,
 } from "recharts";
 import {
+  ArrowLeftRight,
   ChevronUp,
   BookmarkPlus,
   LayoutDashboard,
@@ -492,7 +493,8 @@ function suggestSetValues(sessions, entry, setIdx, excludeSessionId) {
   const s = entry.sets[setIdx] || {};
   const t = s.target || {};
   const prev = getPreviousSetObj(sessions, entry.exerciseId, excludeSessionId, setIdx);
-  const tW = Number(String(t.weight ?? "").replace(",", "."));
+  // Wurde die Übung ersetzt, gilt das Plan-Gewicht der Original-Übung nicht - dann zählt das letzte Mal mit der neuen Übung
+  const tW = entry.replacedFrom ? 0 : Number(String(t.weight ?? "").replace(",", "."));
   const pW = prev ? Number(String(prev.weight ?? "").replace(",", ".")) : 0;
   const weight = tW > 0 ? String(t.weight).replace(",", ".") : pW > 0 ? String(prev.weight).replace(",", ".") : "";
   const nums = String(t.reps ?? "").match(/\d+/g) || [];
@@ -2444,7 +2446,8 @@ function CoachCalendar({ sessions, exercises, profile, plans, planHistory, nutri
                 <ul className="ptlog-entry-list">
                   {s.entries.map((e) => {
                     const ex = exercises.find((x) => x.id === e.exerciseId);
-                    return (<li key={e.id}><div>{ex ? ex.name : "?"}</div><div className="ptlog-entry-macros">{e.sets.map(formatLoggedSet).join(" · ")}</div></li>);
+                    const orig = e.replacedFrom ? exercises.find((x) => x.id === e.replacedFrom) : null;
+                    return (<li key={e.id}><div>{ex ? ex.name : "?"}{e.replacedFrom && <span className="ptlog-replaced-note" style={{ display: "inline", marginLeft: 6 }}>statt {orig ? orig.name : "geplanter Übung"}</span>}</div><div className="ptlog-entry-macros">{e.sets.map(formatLoggedSet).join(" · ")}</div></li>);
                   })}
                 </ul>
               </div>
@@ -3601,12 +3604,78 @@ function DayPreviewModal({ day, exercises, onClose }) {
   );
 }
 
+function ReplaceExerciseModal({ entry, exercises, setExercises, onPick, onRestore, onClose }) {
+  const [q, setQ] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newCategory, setNewCategory] = useState(CATEGORY_OPTIONS[0]);
+  const current = exercises.find((e) => e.id === entry.exerciseId);
+  const original = entry.replacedFrom ? exercises.find((e) => e.id === entry.replacedFrom) : null;
+  const needle = q.trim().toLowerCase();
+  const list = exercises.filter((e) => e.id !== entry.exerciseId && (!needle || e.name.toLowerCase().includes(needle) || (e.category || "").toLowerCase().includes(needle))).sort((a, b) => a.name.localeCompare(b.name));
+  // Gleiche Kategorie wie die aktuelle Übung zuerst
+  const sameCat = list.filter((e) => current && e.category === current.category);
+  const others = list.filter((e) => !(current && e.category === current.category));
+  const saveNew = () => {
+    if (!newName.trim() || !setExercises) return;
+    const ex = { id: uid(), name: newName.trim(), category: newCategory, equipment: "", muscles: [], goalTags: [], images: [] };
+    setExercises([...exercises, ex]);
+    onPick(ex.id);
+  };
+  const row = (e) => (
+    <button key={e.id} type="button" className="ptlog-replace-row" onClick={() => onPick(e.id)}>
+      <span className="ptlog-exercise-thumb small">{exThumb(e) ? <img src={exThumb(e)} alt="" loading="lazy" /> : <Dumbbell size={16} />}</span>
+      <span style={{ flex: 1, textAlign: "left" }}><strong>{e.name}</strong><span className="ptlog-muted" style={{ display: "block", fontSize: 12 }}>{e.category}</span></span>
+    </button>
+  );
+  return (
+    <div className="ptlog-modal-overlay" onClick={onClose}>
+      <div className="ptlog-modal" onClick={(e) => e.stopPropagation()} style={{ padding: 18 }}>
+        <div className="ptlog-row-between" style={{ marginBottom: 6 }}>
+          <div>
+            <span className="ptlog-eyebrow">Übung ersetzen</span>
+            <h3 style={{ margin: 0 }}>{current ? current.name : "?"}</h3>
+          </div>
+          <button className="ptlog-btn-x" onClick={onClose} aria-label="Schließen"><X size={16} /></button>
+        </div>
+        <p className="ptlog-muted" style={{ fontSize: 13, marginTop: 0 }}>Gilt nur für dieses Training. Der Plan bleibt unverändert, dein Coach sieht im Verlauf, was du stattdessen gemacht hast.</p>
+        {original && (
+          <button className="ptlog-btn wide" type="button" onClick={onRestore} style={{ marginBottom: 8 }}>Zurück zur geplanten Übung: {original.name}</button>
+        )}
+        <input placeholder="Übung suchen…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: "100%", marginBottom: 8 }} autoFocus />
+        <div className="ptlog-replace-list">
+          {sameCat.length > 0 && <div className="ptlog-block-group-label" style={{ margin: "4px 0" }}>Ähnlich ({current.category})</div>}
+          {sameCat.map(row)}
+          {others.length > 0 && <div className="ptlog-block-group-label" style={{ margin: "8px 0 4px" }}>{sameCat.length ? "Weitere Übungen" : "Übungen"}</div>}
+          {others.map(row)}
+          {list.length === 0 && <p className="ptlog-muted">Keine passende Übung gefunden.</p>}
+        </div>
+        {setExercises && (showAdd ? (
+          <div style={{ marginTop: 10 }}>
+            <div className="ptlog-add-row">
+              <input placeholder="Name der Übung" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ flex: 1 }} />
+              <select value={newCategory} onChange={(e) => setNewCategory(e.target.value)} style={{ width: "auto" }}>{CATEGORY_OPTIONS.map((c) => (<option key={c} value={c}>{c}</option>))}</select>
+            </div>
+            <div className="ptlog-add-row" style={{ marginTop: 6 }}>
+              <button className="ptlog-btn primary" type="button" onClick={saveNew} disabled={!newName.trim()}>Anlegen und verwenden</button>
+              <button className="ptlog-btn" type="button" onClick={() => setShowAdd(false)}>Abbrechen</button>
+            </div>
+          </div>
+        ) : (
+          <button className="ptlog-btn" type="button" style={{ marginTop: 10 }} onClick={() => { setShowAdd(true); setNewName(q.trim()); }}><Plus size={13} /> Nicht dabei? Neue Übung anlegen</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function CoacheeTrainingView({ plans, exercises, sessions, setSessions, setExercises, flash, coacheeId }) {
   const [homeTab, setHomeTab] = useState("plan"); // plan | start | history
   const [view, setView] = useState("home"); // home | day | session
   const [activeDay, setActiveDay] = useState(null);
   const [activeSession, setActiveSession] = useState(null);
   const [modalExerciseId, setModalExerciseId] = useState(null);
+  const [swapEntryId, setSwapEntryId] = useState(null);
   const [restTimer, setRestTimer] = useState(null); // {entryId, remaining, total}
   const [pendingFeedback, setPendingFeedback] = useState(null);
   const [feedbackRating, setFeedbackRating] = useState(0);
@@ -3698,6 +3767,16 @@ function CoacheeTrainingView({ plans, exercises, sessions, setSessions, setExerc
         return { ...s, done: true, weight: s.weight === "" || s.weight == null ? sug.weight : s.weight, reps: s.reps === "" || s.reps == null ? sug.reps : s.reps };
       }) } : e)) };
     });
+  };
+  // Übung nur für dieses Training ersetzen (Plan bleibt unverändert); die ursprünglich geplante Übung wird in replacedFrom gemerkt
+  const replaceEntryExercise = (entryId, newExerciseId) => {
+    setActiveSession((prev) => ({ ...prev, entries: prev.entries.map((e) => {
+      if (e.id !== entryId) return e;
+      const origin = e.replacedFrom || e.exerciseId;
+      if (newExerciseId === origin) { const { replacedFrom, ...rest } = e; return { ...rest, exerciseId: origin }; }
+      return { ...e, exerciseId: newExerciseId, replacedFrom: origin };
+    }) }));
+    setSwapEntryId(null);
   };
   const updateEntryNote = (entryId, note) => setActiveSession((prev) => ({ ...prev, entries: prev.entries.map((e) => (e.id === entryId ? { ...e, clientNote: note } : e)) }));
 
@@ -3849,7 +3928,9 @@ function CoacheeTrainingView({ plans, exercises, sessions, setSessions, setExerc
                   {ex && <InfoBtn exercise={ex} />}
                   {withLetter && <span className="ptlog-letter-badge">{entry.groupLetter}</span>}
                   {entry.rir ? <span className="ptlog-tag-mini">RiR {entry.rir}</span> : null}
+                  <button type="button" className="ptlog-replace-btn" onClick={(ev) => { ev.stopPropagation(); setSwapEntryId(entry.id); }} aria-label="Übung ersetzen" title="Übung ersetzen"><ArrowLeftRight size={14} /></button>
                 </div>
+                {entry.replacedFrom && <div className="ptlog-replaced-note">Ersetzt: {(exercises.find((e) => e.id === entry.replacedFrom) || {}).name || "geplante Übung"}</div>}
                 {entry.coachNote && <div className="ptlog-coach-note-banner">📝 {entry.coachNote}</div>}
               </>
             );
@@ -3919,6 +4000,10 @@ function CoacheeTrainingView({ plans, exercises, sessions, setSessions, setExerc
           </div>
         )}
         <button className="ptlog-btn primary wide sticky-bottom" onClick={finishSession} style={restTimer ? { bottom: 72 } : undefined}>Einheit abschließen</button>
+        {swapEntryId && (() => {
+          const se = activeSession.entries.find((e) => e.id === swapEntryId);
+          return se ? <ReplaceExerciseModal entry={se} exercises={exercises} setExercises={setExercises} onPick={(id) => replaceEntryExercise(se.id, id)} onRestore={() => replaceEntryExercise(se.id, se.replacedFrom)} onClose={() => setSwapEntryId(null)} /> : null;
+        })()}
         {modalExerciseId && (
           <ExerciseDetailModal
             exercise={exercises.find((e) => e.id === modalExerciseId)}
@@ -4039,9 +4124,10 @@ function SessionHistoryList({ sessions, exercises, limit, editable, setSessions 
                 <div style={{ marginTop: 8 }}>
                   {s.entries.map((e) => {
                     const ex = exercises.find((x) => x.id === e.exerciseId);
+                    const orig = e.replacedFrom ? exercises.find((x) => x.id === e.replacedFrom) : null;
                     return (
                       <div key={e.id} className="ptlog-block-card" style={{ marginBottom: 8 }}>
-                        <strong>{ex ? ex.name : "?"}</strong>
+                        <strong>{ex ? ex.name : "?"}</strong>{e.replacedFrom && <span className="ptlog-replaced-note" style={{ display: "inline", marginLeft: 6 }}>statt {orig ? orig.name : "geplanter Übung"}</span>}
                         <div className="ptlog-settable-header"><span>Satz</span><span>Ziel</span><span>{(e.unit || e.sets[0]?.target?.unit) === "min" ? "Min" : "kg"}</span><span>Wdh.</span><span></span></div>
                         {e.sets.map((st, si) => (
                           <div key={si} className="ptlog-settable-row">
@@ -4071,6 +4157,7 @@ function SessionHistoryList({ sessions, exercises, limit, editable, setSessions 
                           <strong>{ex ? ex.name : "?"}{isSs && <span className="ptlog-letter-badge" style={{ marginLeft: 6 }}>{e.groupLetter}</span>}</strong>
                           <span className="ptlog-muted" style={{ fontSize: 12 }}>{doneCount}/{e.sets.length} Sätze</span>
                         </div>
+                        {e.replacedFrom && <div className="ptlog-replaced-note">Ersetzt: {(exercises.find((x) => x.id === e.replacedFrom) || {}).name || "geplante Übung"}</div>}
                         {e.coachNote && <span className="ptlog-muted" style={{ fontSize: 12 }}>📝 {e.coachNote}</span>}
                         {e.sets.map((st, si) => {
                           const hasValues = st.weight !== "" || st.reps !== "" || st.distance;
@@ -4814,6 +4901,12 @@ const CSS = `
 .ptlog-tag-btn.half { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
 .ptlog-guide-editor textarea { min-height: 70px; }
 .ptlog-btn-x:disabled { opacity: .3; cursor: default; }
+.ptlog-replace-btn { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface2, transparent); color: var(--muted, inherit); cursor: pointer; flex-shrink: 0; }
+.ptlog-replace-btn:hover { color: var(--accent); border-color: var(--accent); }
+.ptlog-replaced-note { font-size: 12px; color: var(--accent); margin: -4px 0 6px; }
+.ptlog-replace-list { max-height: 48vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.ptlog-replace-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.ptlog-replace-row:hover { border-color: var(--accent); }
 .ptlog-guide-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .ptlog-guide-tips li { margin-bottom: 4px; }
 .ptlog-modal-header h2 { font-family: 'Sora', sans-serif; }
