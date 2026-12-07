@@ -16,6 +16,7 @@ import {
   ReferenceLine,
 } from "recharts";
 import {
+  ChevronUp,
   BookmarkPlus,
   LayoutDashboard,
   UserPlus,
@@ -2925,6 +2926,10 @@ function PlanManager({ plans, setPlans, exercises, setExercises, profile, onActi
     return { ...prev, days };
   });
   const addBlock = (dayId, type) => updateDay(dayId, (d) => ({ ...d, groups: [...d.groups, { id: uid(), type, purpose: "training", rounds: 1, items: [] }] }));
+  // Reihenfolge ändern: Blöcke (Übung / Supersatz) innerhalb eines Tages und Übungen innerhalb eines Supersatzes
+  const swap = (arr, i, j) => { if (i < 0 || j < 0 || i >= arr.length || j >= arr.length) return arr; const c = [...arr]; [c[i], c[j]] = [c[j], c[i]]; return c; };
+  const moveBlock = (dayId, gid, dir) => updateDay(dayId, (d) => { const i = d.groups.findIndex((g) => g.id === gid); return { ...d, groups: swap(d.groups, i, i + dir) }; });
+  const moveItem = (dayId, gid, itemId, dir) => updateDay(dayId, (d) => ({ ...d, groups: d.groups.map((g) => { if (g.id !== gid) return g; const i = g.items.findIndex((x) => x.id === itemId); return { ...g, items: swap(g.items, i, i + dir) }; }) }));
   const removeBlock = (dayId, gid) => updateDay(dayId, (d) => ({ ...d, groups: d.groups.filter((g) => g.id !== gid) }));
   const updateBlockRounds = (dayId, gid, rounds) => updateDay(dayId, (d) => ({ ...d, groups: d.groups.map((g) => (g.id === gid ? { ...g, rounds } : g)) }));
   const updateBlockPurpose = (dayId, gid, purpose) => updateDay(dayId, (d) => ({ ...d, groups: d.groups.map((g) => (g.id === gid ? { ...g, purpose } : g)) }));
@@ -3075,7 +3080,9 @@ function PlanManager({ plans, setPlans, exercises, setExercises, profile, onActi
                                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                                   {superset && <input type="number" min="1" value={g.rounds} onChange={(e) => updateBlockRounds(d.id, g.id, e.target.value)} style={{ width: 56 }} />}
                                   {superset && <span className="ptlog-muted" style={{ fontSize: 12 }}>Runden</span>}
-                                  <button className="ptlog-btn-x" onClick={() => removeBlock(d.id, g.id)}><X size={14} /></button>
+                                  <button className="ptlog-btn-x" onClick={() => moveBlock(d.id, g.id, -1)} disabled={gi === 0} aria-label="Nach oben" title="Nach oben"><ChevronUp size={16} /></button>
+                                  <button className="ptlog-btn-x" onClick={() => moveBlock(d.id, g.id, 1)} disabled={gi === d.groups.length - 1} aria-label="Nach unten" title="Nach unten"><ChevronDown size={16} /></button>
+                                  <button className="ptlog-btn-x" onClick={() => removeBlock(d.id, g.id)} aria-label="Entfernen"><X size={14} /></button>
                                 </div>
                               </div>
                               {g.items.map((item, ii) => {
@@ -3084,7 +3091,13 @@ function PlanManager({ plans, setPlans, exercises, setExercises, profile, onActi
                                   <div key={item.id} className="ptlog-block-item">
                                     <div className="ptlog-row-between">
                                       <span>{superset ? String.fromCharCode(65 + ii) + " · " : ""}{ex ? ex.name : "?"}</span>
-                                      <button className="ptlog-btn-x" onClick={() => removeItem(d.id, g.id, item.id)}><X size={13} /></button>
+                                      <span style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                                        {superset && g.items.length > 1 && (<>
+                                          <button className="ptlog-btn-x" onClick={() => moveItem(d.id, g.id, item.id, -1)} disabled={ii === 0} aria-label="Übung nach oben" title="Übung nach oben"><ChevronUp size={15} /></button>
+                                          <button className="ptlog-btn-x" onClick={() => moveItem(d.id, g.id, item.id, 1)} disabled={ii === g.items.length - 1} aria-label="Übung nach unten" title="Übung nach unten"><ChevronDown size={15} /></button>
+                                        </>)}
+                                        <button className="ptlog-btn-x" onClick={() => removeItem(d.id, g.id, item.id)} aria-label="Übung entfernen"><X size={13} /></button>
+                                      </span>
                                     </div>
                                     <div className="ptlog-mode-tabs" style={{ margin: "4px 0" }}>
                                       <button type="button" className={"ptlog-mode-btn" + ((item.unit || "kg") === "kg" ? " active" : "")} onClick={() => updateItemUnit(d.id, g.id, item.id, "kg")}>kg</button>
@@ -4800,6 +4813,7 @@ const CSS = `
 .ptlog-guide-tips { margin: 0; padding-left: 18px; font-size: 14px; }
 .ptlog-tag-btn.half { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); color: var(--accent); }
 .ptlog-guide-editor textarea { min-height: 70px; }
+.ptlog-btn-x:disabled { opacity: .3; cursor: default; }
 .ptlog-guide-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .ptlog-guide-tips li { margin-bottom: 4px; }
 .ptlog-modal-header h2 { font-family: 'Sora', sans-serif; }
